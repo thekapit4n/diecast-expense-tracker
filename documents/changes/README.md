@@ -24,6 +24,7 @@ Use this folder to record project updates day by day in simple English.
 | [2026-08-26](2026-08-26.md) | Catalog brand filter pins selected to top, Purchase/Collection List brand & payment filters switched to checkboxes |
 | [2026-08-30](2026-08-30.md) | Record cars leaving the collection (gift/sold), Collection Changes section with Insight charts and photo cards, profit after postage and fees, mobile owned counts fixed |
 | [2026-10-02](2026-10-02.md) | Mini GT set item numbers (MGTS0026) accepted for image import, upload and catalog images |
+| [2026-12-24](2026-12-24.md) | Kaido House item numbers (KHMG273) accepted for image import from the Mini GT site |
 
 ## File Naming Rule
 

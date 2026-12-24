@@ -526,10 +526,10 @@ export default function ImageImportPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className={tw.cardHeading}>Mini GT — Import From Product URL</CardTitle>
+          <CardTitle className={tw.cardHeading}>Mini GT / Kaido House — Import From Product URL</CardTitle>
           <CardDescription>
-            Existing Mini GT flow: scrape images from minigt.tsm-models.com. Series format must be
-            like MGT00009 or MGTS0026.
+            Scrape images from minigt.tsm-models.com. Series format must be like MGT00009, MGTS0026
+            or KHMG273 (Kaido House).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -539,7 +539,7 @@ export default function ImageImportPage() {
               <Input
                 value={series}
                 onChange={(event) => setSeries(event.target.value.toUpperCase())}
-                placeholder="MGT00009"
+                placeholder="MGT00009 or KHMG273"
               />
             </div>
             <div className="space-y-2">

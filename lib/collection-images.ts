@@ -18,6 +18,45 @@ export function extractMiniGtSeries(itemNo: string): string | null {
   return itemNo.trim().toUpperCase().match(MINI_GT_SERIES_SEARCH)?.[0] ?? null
 }
 
+// Kaido House x Mini GT item numbers (KHMG273). Sold on the Mini GT site, but
+// catalogued under the "Kaido House" brand with its own storage folder.
+export const KAIDO_HOUSE_BRAND_SLUG = "kaido-house"
+const KAIDO_HOUSE_SERIES_SOURCE = "KHMG\\d{3}"
+const KAIDO_HOUSE_SERIES_EXACT = new RegExp(`^${KAIDO_HOUSE_SERIES_SOURCE}$`)
+const KAIDO_HOUSE_SERIES_SEARCH = new RegExp(`${KAIDO_HOUSE_SERIES_SOURCE}(?!\\d)`)
+
+export interface MiniGtSiteSeries {
+  series: string
+  /** URL prefix (with trailing slash) recorded in the collection remark. */
+  imageUrlPrefix: string
+  brandSlug: string
+}
+
+function toMiniGtSiteSeries(series: string): MiniGtSiteSeries {
+  return KAIDO_HOUSE_SERIES_EXACT.test(series)
+    ? {
+        series,
+        brandSlug: KAIDO_HOUSE_BRAND_SLUG,
+        imageUrlPrefix: `/api/catalog/image/${KAIDO_HOUSE_BRAND_SLUG}/${series}/`,
+      }
+    : { series, brandSlug: "mini-gt", imageUrlPrefix: `/api/mini-gt/image/${series}/` }
+}
+
+/** Validates a series importable from the Mini GT site: MGT00009, MGTS0026 or KHMG273. */
+export function parseMiniGtSiteSeries(value: string): MiniGtSiteSeries | null {
+  const series = value.trim().toUpperCase()
+  if (!isMiniGtSeries(series) && !KAIDO_HOUSE_SERIES_EXACT.test(series)) return null
+  return toMiniGtSiteSeries(series)
+}
+
+/** Finds a Mini GT site series inside a longer item number. */
+export function extractMiniGtSiteSeries(itemNo: string): MiniGtSiteSeries | null {
+  const series =
+    extractMiniGtSeries(itemNo) ??
+    itemNo.trim().toUpperCase().match(KAIDO_HOUSE_SERIES_SEARCH)?.[0]
+  return series ? toMiniGtSiteSeries(series) : null
+}
+
 const ACCEPTED_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".gif"] as const
 
 export function slugifyBrandName(name: string): string {

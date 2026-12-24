@@ -39,7 +39,11 @@ import { ShopCombobox } from "@/components/ui/shop-combobox"
 import { PoOrderCombobox, type PoOrderOption } from "@/components/ui/po-order-combobox"
 import { resolveOrCreateShop } from "@/lib/shop/resolve-or-create"
 import { useUserTracking } from "@/lib/auth/use-user-tracking"
-import { extractMiniGtSeries } from "@/lib/collection-images"
+import {
+  KAIDO_HOUSE_BRAND_SLUG,
+  extractMiniGtSiteSeries,
+  getBrandStorageSlug,
+} from "@/lib/collection-images"
 
 const editPurchaseSchema = z.object({
   // Collection fields
@@ -351,9 +355,9 @@ export function EditPurchaseModal({
           }
 
           const collectionRemark: string = data.tbl_collection?.remark || ""
-          const normalizedItemNo: string = (data.tbl_collection?.item_no || "").trim().toUpperCase()
-          const detectedSeries = extractMiniGtSeries(normalizedItemNo) || ""
-          const imagePathPrefix = detectedSeries ? `/api/mini-gt/image/${detectedSeries}/` : ""
+          const imagePathPrefix = extractMiniGtSiteSeries(
+            data.tbl_collection?.item_no || ""
+          )?.imageUrlPrefix
           setHasMiniGtImage(!!imagePathPrefix && collectionRemark.includes(imagePathPrefix))
         }
       } catch (err) {
@@ -371,12 +375,13 @@ export function EditPurchaseModal({
   const selectedBrandId = form.watch("brandId")
   const selectedBrand = brands.find((b) => b.id.toString() === selectedBrandId)
   const isDioramaBrand = selectedBrand?.type === "Diorama"
-  const isMiniGtBrand = (selectedBrand?.name || "").toLowerCase().includes("mini gt")
+  const isMiniGtBrand = ["mini-gt", KAIDO_HOUSE_BRAND_SLUG].includes(
+    getBrandStorageSlug(selectedBrand?.name || "")
+  )
   const itemNoValue = form.watch("itemNo")
-  const miniGtSeries = useMemo(() => {
-    const normalizedItemNo = (itemNoValue || "").trim().toUpperCase()
-    return extractMiniGtSeries(normalizedItemNo) || ""
-  }, [itemNoValue])
+  const miniGtSiteSeries = useMemo(() => extractMiniGtSiteSeries(itemNoValue || ""), [itemNoValue])
+  const miniGtSeries = miniGtSiteSeries?.series || ""
+  const miniGtImagePrefix = miniGtSiteSeries?.imageUrlPrefix || ""
 
   const quantity = parseInt(form.watch("quantity")) || 0
   const pricePerUnit = parseFloat(form.watch("pricePerUnit")) || 0
@@ -409,9 +414,8 @@ export function EditPurchaseModal({
           return
         }
 
-        const imagePathPrefix = `/api/mini-gt/image/${miniGtSeries}/`
         const matchedRecord = (data || []).some((item: { remark?: string | null }) =>
-          (item.remark || "").includes(imagePathPrefix)
+          (item.remark || "").includes(miniGtImagePrefix)
         )
         setHasMiniGtImage(matchedRecord)
       } finally {
@@ -420,11 +424,11 @@ export function EditPurchaseModal({
     }
 
     checkMiniGtImage()
-  }, [open, isMiniGtBrand, miniGtSeries, supabase])
+  }, [open, isMiniGtBrand, miniGtSeries, miniGtImagePrefix, supabase])
 
   const handleMiniGtImageImport = async () => {
     if (!miniGtSeries) {
-      toast.error("Item Number must contain series like MGT00009")
+      toast.error("Item Number must contain series like MGT00009 or KHMG273")
       return
     }
 
@@ -863,7 +867,7 @@ export function EditPurchaseModal({
                   {isMiniGtBrand && (
                     <div className="space-y-3 rounded-md border border-dashed p-4">
                       <div className="space-y-1">
-                        <p className="text-sm font-semibold">Mini GT Image Import</p>
+                        <p className="text-sm font-semibold">Mini GT / Kaido House Image Import</p>
                         <p className="text-xs text-muted-foreground">
                           Import images by product URL. Series is detected from Item Number.
                         </p>
@@ -871,7 +875,7 @@ export function EditPurchaseModal({
                           <p className="text-xs text-muted-foreground">Detected series: {miniGtSeries}</p>
                         ) : (
                           <p className="text-xs text-destructive">
-                            Enter Item Number with format like MGT00009 to enable import.
+                            Enter Item Number with format like MGT00009 or KHMG273 to enable import.
                           </p>
                         )}
                         {isCheckingMiniGtImage ? (
