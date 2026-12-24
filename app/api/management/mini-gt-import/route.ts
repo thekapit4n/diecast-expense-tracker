@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import path from "path"
 import { createServerSupabaseClient } from "@/lib/supabase/server"
-import { isMiniGtSeries } from "@/lib/collection-images"
+import { getStoragePath, parseMiniGtSiteSeries } from "@/lib/collection-images"
 
 const ALLOWED_PRODUCT_HOST = "minigt.tsm-models.com"
 const ALLOWED_IMAGE_HOST = "minigt.tsm-models.com"
@@ -9,7 +9,6 @@ const MAX_IMAGES = 12
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MIN_IMAGE_BYTES = 80 * 1024
 const STORAGE_BUCKET = process.env.SUPABASE_IMAGE_BUCKET || "diecast-images"
-const STORAGE_BRAND_PREFIX = "mini-gt"
 const IMPORT_RATE_LIMIT_WINDOW_MS = 60 * 1000
 const IMPORT_RATE_LIMIT_MAX = 5
 const importRateLimitMap = new Map<string, number[]>()
@@ -19,11 +18,6 @@ const ACCEPTED_IMAGE_PATH_PATTERNS = [
   "/upload/picfile_list/",
   "/upload/mini_gt/products_gif/product_pic_list/",
 ]
-
-function sanitizeSeries(series: string): string | null {
-  const normalized = series.trim().toUpperCase()
-  return isMiniGtSeries(normalized) ? normalized : null
-}
 
 function isAllowedProductUrl(rawUrl: string): boolean {
   try {
@@ -54,10 +48,6 @@ function resolveImageUrl(src: string): string | null {
 function getSafeExtensionFromUrl(imageUrl: string): string {
   const ext = path.extname(new URL(imageUrl).pathname).toLowerCase()
   return [".jpg", ".jpeg", ".png", ".webp"].includes(ext) ? ext : ".jpg"
-}
-
-function getStoragePath(series: string, fileName: string): string {
-  return `${STORAGE_BRAND_PREFIX}/${series}/${fileName}`
 }
 
 function isAcceptedImagePath(imageUrl: string): boolean {
@@ -151,10 +141,14 @@ export async function POST(request: NextRequest) {
     const productUrl = String(body?.productUrl || "").trim()
     const rawSeries = String(body?.series || "").trim()
 
-    const safeSeries = sanitizeSeries(rawSeries)
-    if (!safeSeries) {
-      return NextResponse.json({ error: "Series must be like MGT00009 or MGTS0026" }, { status: 400 })
+    const parsedSeries = parseMiniGtSiteSeries(rawSeries)
+    if (!parsedSeries) {
+      return NextResponse.json(
+        { error: "Series must be like MGT00009, MGTS0026 or KHMG273" },
+        { status: 400 }
+      )
     }
+    const { series: safeSeries, brandSlug, imageUrlPrefix } = parsedSeries
 
     if (!isAllowedProductUrl(productUrl)) {
       return NextResponse.json(
@@ -225,7 +219,7 @@ export async function POST(request: NextRequest) {
 
       const extension = getSafeExtensionFromUrl(imageUrl)
       const fileName = `${index + 1}${extension}`
-      const storagePath = getStoragePath(safeSeries, fileName)
+      const storagePath = getStoragePath(brandSlug, safeSeries, fileName)
       const { error: uploadError } = await supabase.storage
         .from(STORAGE_BUCKET)
         .upload(storagePath, new Uint8Array(arrayBuffer), {
@@ -235,7 +229,7 @@ export async function POST(request: NextRequest) {
         })
 
       if (uploadError) continue
-      savedUrls.push(`/api/mini-gt/image/${safeSeries}/${fileName}`)
+      savedUrls.push(`${imageUrlPrefix}${fileName}`)
     }
 
     if (savedUrls.length === 0) {
