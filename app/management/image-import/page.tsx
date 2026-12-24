@@ -51,6 +51,8 @@ export default function ImageImportPage() {
     series: string
     importedCount: number
     imageUrls: string[]
+    duplicateCount: number
+    rejected: string[]
   }>(null)
 
   const [selectedBrandId, setSelectedBrandId] = useState("")
@@ -570,6 +572,21 @@ export default function ImageImportPage() {
             <div className="rounded-md border bg-muted/20 p-4 text-sm">
               <p className="font-medium">Imported {miniGtResult.importedCount} image(s)</p>
               <p className="text-muted-foreground">Series: {miniGtResult.series}</p>
+              {miniGtResult.duplicateCount > 0 ? (
+                <p className="text-muted-foreground">
+                  Skipped {miniGtResult.duplicateCount} duplicate image(s)
+                </p>
+              ) : null}
+              {miniGtResult.rejected.length > 0 ? (
+                <div className="mt-2 text-destructive">
+                  <p>Not imported:</p>
+                  <ul className="list-disc pl-5">
+                    {miniGtResult.rejected.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </CardContent>
