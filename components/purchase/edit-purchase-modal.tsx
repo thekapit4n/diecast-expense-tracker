@@ -457,6 +457,9 @@ export function EditPurchaseModal({
       setHasMiniGtImage(true)
       setMiniGtProductUrl("")
       toast.success(`Imported ${payload.importedCount} image(s) for ${miniGtSeries}`)
+      if (payload.rejected?.length > 0) {
+        toast.warning(`Not imported: ${payload.rejected.join("; ")}`)
+      }
     } catch (error) {
       console.error("Mini GT image import failed:", error)
       toast.error("Unexpected import error")

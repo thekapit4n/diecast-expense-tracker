@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server"
-import path from "path"
 import { createServerSupabaseClient } from "@/lib/supabase/server"
 import { getStoragePath, parseMiniGtSiteSeries } from "@/lib/collection-images"
+import {
+  MAX_SOURCE_IMAGE_BYTES,
+  hashImage,
+  prepareImportedImage,
+} from "@/lib/import-image-processing"
+
+// Downloading and compressing up to 12 large photos can take a while.
+export const maxDuration = 60
 
 const ALLOWED_PRODUCT_HOST = "minigt.tsm-models.com"
 const ALLOWED_IMAGE_HOST = "minigt.tsm-models.com"
 const MAX_IMAGES = 12
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MIN_IMAGE_BYTES = 80 * 1024
 const STORAGE_BUCKET = process.env.SUPABASE_IMAGE_BUCKET || "diecast-images"
 const IMPORT_RATE_LIMIT_WINDOW_MS = 60 * 1000
@@ -45,9 +51,57 @@ function resolveImageUrl(src: string): string | null {
   }
 }
 
-function getSafeExtensionFromUrl(imageUrl: string): string {
-  const ext = path.extname(new URL(imageUrl).pathname).toLowerCase()
-  return [".jpg", ".jpeg", ".png", ".webp"].includes(ext) ? ext : ".jpg"
+const SITE_BLOCKED_MESSAGE =
+  "The Mini GT site is temporarily blocking automated requests. Wait a while and try once more, or upload the photos manually."
+
+/** The site's firewall answers with a JavaScript challenge page instead of content. */
+function isBlockPage(body: string): boolean {
+  return body.includes("sucuri_cloudproxy_js") || body.includes("You are being redirected...")
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
+}
+
+type DownloadResult = { image: Buffer } | { reason: string }
+
+async function downloadImage(imageUrl: string): Promise<DownloadResult> {
+  let response: Response
+  try {
+    response = await fetch(imageUrl, {
+      method: "GET",
+      headers: { "User-Agent": "diecast-expense-tracker/1.0" },
+      cache: "no-store",
+    })
+  } catch {
+    return { reason: "download failed" }
+  }
+
+  const contentType = response.headers.get("content-type") || ""
+  if (contentType.startsWith("text/html") && isBlockPage(await response.text())) {
+    return { reason: "blocked by the Mini GT site" }
+  }
+  if (!response.ok) return { reason: `download failed (HTTP ${response.status})` }
+  if (!contentType.startsWith("image/")) return { reason: "not an image file" }
+
+  const declaredBytes = Number(response.headers.get("content-length") || 0)
+  if (declaredBytes > MAX_SOURCE_IMAGE_BYTES) {
+    return { reason: `too large (${formatMegabytes(declaredBytes)})` }
+  }
+
+  let image: Buffer
+  try {
+    image = Buffer.from(await response.arrayBuffer())
+  } catch {
+    return { reason: "download failed" }
+  }
+  if (image.byteLength > MAX_SOURCE_IMAGE_BYTES) {
+    return { reason: `too large (${formatMegabytes(image.byteLength)})` }
+  }
+  if (image.byteLength < MIN_IMAGE_BYTES) {
+    return { reason: `too small (${Math.round(image.byteLength / 1024)}KB)` }
+  }
+  return { image }
 }
 
 function isAcceptedImagePath(imageUrl: string): boolean {
@@ -163,11 +217,17 @@ export async function POST(request: NextRequest) {
       cache: "no-store",
     })
 
+    const html = await productResponse.text()
+    if (isBlockPage(html)) {
+      return NextResponse.json({ error: SITE_BLOCKED_MESSAGE }, { status: 502 })
+    }
     if (!productResponse.ok) {
-      return NextResponse.json({ error: "Failed to fetch product page" }, { status: 502 })
+      return NextResponse.json(
+        { error: `Failed to fetch product page (HTTP ${productResponse.status})` },
+        { status: 502 }
+      )
     }
 
-    const html = await productResponse.text()
     const primaryHtml = extractPrimaryProductSection(html)
 
     const srcMatches = [...primaryHtml.matchAll(/src=["']([^"']+)["']/gi)]
@@ -201,39 +261,60 @@ export async function POST(request: NextRequest) {
     }
 
     const savedUrls: string[] = []
+    const rejected: string[] = []
+    const seenHashes = new Set<string>()
+    let duplicateCount = 0
+
+    // File numbers follow the position on the product page, so importing the
+    // same product again fills in missing photos instead of shifting them.
     for (let index = 0; index < uniqueImageUrls.length; index += 1) {
-      const imageUrl = uniqueImageUrls[index]
-      const imageResponse = await fetch(imageUrl, {
-        method: "GET",
-        headers: { "User-Agent": "diecast-expense-tracker/1.0" },
-        cache: "no-store",
-      })
+      const label = `Image ${index + 1}`
+      const download = await downloadImage(uniqueImageUrls[index])
+      if ("reason" in download) {
+        rejected.push(`${label}: ${download.reason}`)
+        continue
+      }
 
-      if (!imageResponse.ok) continue
+      const hash = hashImage(download.image)
+      if (seenHashes.has(hash)) {
+        duplicateCount += 1
+        continue
+      }
 
-      const contentType = imageResponse.headers.get("content-type") || ""
-      if (!contentType.startsWith("image/")) continue
+      let prepared: Buffer
+      try {
+        prepared = await prepareImportedImage(download.image)
+      } catch (error) {
+        console.error("Mini GT image processing failed:", error)
+        rejected.push(`${label}: could not be processed`)
+        continue
+      }
 
-      const arrayBuffer = await imageResponse.arrayBuffer()
-      if (arrayBuffer.byteLength > MAX_IMAGE_BYTES || arrayBuffer.byteLength < MIN_IMAGE_BYTES) continue
-
-      const extension = getSafeExtensionFromUrl(imageUrl)
-      const fileName = `${index + 1}${extension}`
+      const fileName = `${index + 1}.jpg`
       const storagePath = getStoragePath(brandSlug, safeSeries, fileName)
       const { error: uploadError } = await supabase.storage
         .from(STORAGE_BUCKET)
-        .upload(storagePath, new Uint8Array(arrayBuffer), {
-          contentType: contentType || "image/jpeg",
+        .upload(storagePath, new Uint8Array(prepared), {
+          contentType: "image/jpeg",
           upsert: true,
           cacheControl: "3600",
         })
 
-      if (uploadError) continue
+      if (uploadError) {
+        console.error("Mini GT image upload failed:", uploadError)
+        rejected.push(`${label}: storage rejected it (${uploadError.message})`)
+        continue
+      }
+      // Only after a successful save, so a later copy can stand in for a failed one.
+      seenHashes.add(hash)
       savedUrls.push(`${imageUrlPrefix}${fileName}`)
     }
 
     if (savedUrls.length === 0) {
-      return NextResponse.json({ error: "No images passed security checks" }, { status: 422 })
+      return NextResponse.json(
+        { error: `No images imported. ${rejected.join("; ")}`, rejected },
+        { status: 422 }
+      )
     }
 
     const { data: collection, error: collectionError } = await supabase
@@ -274,6 +355,8 @@ export async function POST(request: NextRequest) {
       series: safeSeries,
       importedCount: savedUrls.length,
       imageUrls: savedUrls,
+      duplicateCount,
+      rejected,
     })
   } catch (error) {
     console.error("Mini GT import error:", error)
